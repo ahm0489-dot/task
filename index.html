@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#202124">
+<title>통합 TASK</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style id="boot-style">
+  html,body{margin:0;background:#202124;color:#e8eaed;font-family:"Google Sans",Roboto,"Malgun Gothic",system-ui,sans-serif}
+  #boot{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;box-sizing:border-box;text-align:center}
+  #boot img{width:72px;height:72px}
+  #boot .msg{color:#9aa0a6;font-size:14px}
+  #boot input{width:min(420px,90vw);padding:12px;border-radius:10px;border:1px solid #5f6368;background:#303134;color:#e8eaed;font-size:15px}
+  #boot button{padding:10px 26px;border:0;border-radius:20px;background:#8ab4f8;color:#202124;font-size:15px;font-weight:600;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="boot"><img src="icon-192.png" alt=""><div class="msg">불러오는 중…</div></div>
+<script>
+(function () {
+  // Apps Script 허브(익명 접근 가능한 /macros/s/ 주소). 비밀번호(key)는 이 휴대폰에만 저장됩니다.
+  var API = 'https://script.google.com/macros/s/AKfycbw94zr9D9EuxMIemZXQZJYSex_-RBm4wnI8mIkU7P-6PgR8MqRbEAz4S5oW1_hvqbo/exec';
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  // 1) 처음 한 번 ?key=… 로 열면 저장하고 주소에서 지움
+  var u = new URL(location.href), qk = u.searchParams.get('key');
+  if (qk) { lsSet('rt_key', qk); u.searchParams.delete('key'); history.replaceState(null, '', u.pathname + u.search + u.hash); }
+  var key = lsGet('rt_key');
+
+  // 2) google.script.run 대체: Apps Script doPost 호출
+  function runner(ok, fail) {
+    return new Proxy({}, { get: function (_, p) {
+      if (p === 'withSuccessHandler') return function (f) { return runner(f, fail); };
+      if (p === 'withFailureHandler') return function (f) { return runner(ok, f); };
+      return function () {
+        var args = Array.prototype.slice.call(arguments);
+        fetch(API, { method: 'POST', body: JSON.stringify({ fn: p, args: args, key: key }) })
+          .then(function (r) { return r.json(); })
+          .then(function (j) { if (j.ok) { if (ok) ok(j.result); } else { var e = new Error(j.error || '오류'); if (j.error === 'unauthorized') askKey('비밀번호가 바뀌었거나 틀렸습니다.'); if (fail) fail(e); } })
+          .catch(function (e) { if (fail) fail(new Error('네트워크 오류: ' + e.message)); });
+      };
+    } });
+  }
+  window.google = { script: { run: runner(null, null), host: { close: function () {} } } };
+
+  // 3) 대시보드 화면(서버의 최신 Dashboard.html)을 붙여 넣기
+  function mount(html) {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    doc.querySelectorAll('head style, head link[rel="stylesheet"]').forEach(function (n) { document.head.appendChild(document.importNode(n, true)); });
+    var scripts = Array.prototype.slice.call(doc.querySelectorAll('script'));
+    scripts.forEach(function (s) { s.parentNode.removeChild(s); });
+    var bs = document.getElementById('boot-style'); if (bs) bs.remove();
+    document.body.innerHTML = doc.body.innerHTML;
+    scripts.forEach(function (s) {
+      var n = document.createElement('script');
+      if (s.src) { n.src = s.src; n.async = false; } else n.textContent = s.textContent;
+      document.body.appendChild(n);
+    });
+  }
+  function msg(t) { var m = document.querySelector('#boot .msg'); if (m) m.textContent = t; }
+  function askKey(reason) {
+    try { localStorage.removeItem('rt_app'); } catch (e) {}
+    document.body.innerHTML = '<div id="boot"><img src="icon-192.png" alt=""><div class="msg"></div>' +
+      '<input id="k" placeholder="대시보드 비밀번호(key) 붙여넣기" autocomplete="off"><button id="go">시작</button></div>';
+    document.querySelector('#boot .msg').textContent = reason || '처음 한 번 비밀번호(key)를 입력하세요.';
+    document.getElementById('go').onclick = function () {
+      var v = document.getElementById('k').value.trim(); if (!v) return;
+      lsSet('rt_key', v); location.reload();
+    };
+  }
+  function fetchApp() {
+    return fetch(API + '?format=app&key=' + encodeURIComponent(key)).then(function (r) { return r.text(); }).then(function (h) {
+      if (h.indexOf('<dialog id="dlg"') < 0) throw new Error('unauthorized');
+      return h;
+    });
+  }
+
+  if (!key) { askKey(); return; }
+  var cached = lsGet('rt_app');
+  if (cached) {
+    mount(cached);                                   // 저장된 화면으로 즉시 시작
+    fetchApp().then(function (h) { if (h !== cached) lsSet('rt_app', h); })   // 새 화면은 다음 실행부터 적용
+      .catch(function (e) { if (e.message === 'unauthorized') askKey('비밀번호가 바뀌었거나 틀렸습니다.'); });
+  } else {
+    fetchApp().then(function (h) { lsSet('rt_app', h); mount(h); })
+      .catch(function (e) { if (e.message === 'unauthorized') askKey('비밀번호가 틀렸습니다.'); else msg('연결할 수 없습니다. 인터넷 연결을 확인하세요.'); });
+  }
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+})();
+</script>
+</body>
+</html>
